@@ -81,6 +81,12 @@ def create_bom_entry(
     if not component:
         raise HTTPException(status_code=404, detail="Component product not found")
 
+    # Refuse a serial-tracked ingredient now, rather than saving a recipe
+    # that every production run would then refuse.
+    error = bom_service.serial_component_error(product.name, component)
+    if error:
+        raise HTTPException(status_code=400, detail=error)
+
     quantity = Decimal(str(bom_create.quantity_required))
     error = bom_service.whole_component_quantity_error(component, quantity)
     if error:
@@ -150,6 +156,18 @@ def update_bom_entry(
     ).first()
     if not component:
         raise HTTPException(status_code=404, detail="Component product not found")
+
+    # A recipe saved before serial ingredients were refused can still hold
+    # one; changing its quantity would keep that dead end in place.
+    product = db.query(Product).filter(
+        Product.id == bom_entry.product_id,
+        Product.company_id == active_company.id,
+    ).first()
+    error = bom_service.serial_component_error(
+        product.name if product else "this product", component
+    )
+    if error:
+        raise HTTPException(status_code=400, detail=error)
 
     quantity = Decimal(str(bom_update.quantity_required))
     error = bom_service.whole_component_quantity_error(component, quantity)

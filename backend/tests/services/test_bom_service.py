@@ -427,7 +427,12 @@ class TestExecuteProductionGuards:
         result = execute_production(db_session, company.id, product.id, Decimal("2"), user_id=1)
 
         assert result["success"] is False
-        assert "Serial-tracked" in result["message"]
+        # The message names the serial ingredient and the recipe to fix,
+        # not the finished product, which is not serial-tracked here.
+        assert result["message"] == (
+            "RAW has serial numbers, so it can't be used up in production "
+            "yet. Remove it from the recipe of FINISHED."
+        )
         assert (
             db_session.query(Inventory)
             .filter(Inventory.product_id == component.id)

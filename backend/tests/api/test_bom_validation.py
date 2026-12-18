@@ -453,3 +453,98 @@ def test_produce_refusal_for_part_with_no_stock_record(client, db_session):
 
     assert response.status_code == 400
     assert response.json()["detail"] == "Seat has no stock yet. Add stock first."
+
+
+def _serial_setup(db_session):
+    """A producable product and a serial-tracked product, no recipe yet."""
+    company = CompanyProfile(name="Serial Recipe Co", address="123 Test St")
+    db_session.add(company)
+    db_session.flush()
+    finished = Product(
+        company_id=company.id, sku="SERFIN01", name="Finished",
+        price=Decimal("10"), is_producable=True,
+    )
+    phone = Product(
+        company_id=company.id, sku="SERPHN01", name="Phone",
+        price=Decimal("100"), track_serials=True,
+    )
+    db_session.add_all([finished, phone])
+    db_session.commit()
+    return finished, phone
+
+
+def test_bom_create_refuses_a_serial_tracked_ingredient(client, db_session):
+    """A serial ingredient is refused when the recipe is saved (#1843),
+    instead of saving a recipe production can never run."""
+    finished, phone = _serial_setup(db_session)
+
+    response = client.post(
+        "/api/bom/",
+        json={
+            "product_id": finished.id,
+            "component_product_id": phone.id,
+            "quantity_required": 1,
+        },
+    )
+
+    assert response.status_code == 400, response.text
+    assert response.json()["detail"] == (
+        "Phone has serial numbers, so it can't be used up in production "
+        "yet. Remove it from the recipe of Finished."
+    )
+    assert db_session.query(BillOfMaterial).count() == 0
+
+
+def test_bom_update_refuses_a_serial_tracked_ingredient(client, db_session):
+    """A recipe saved before serial ingredients were refused cannot have
+    the serial row's quantity changed either (#1843)."""
+    finished, phone = _serial_setup(db_session)
+    entry = BillOfMaterial(
+        company_id=finished.company_id,
+        product_id=finished.id,
+        component_product_id=phone.id,
+        quantity_required=Decimal("1"),
+    )
+    db_session.add(entry)
+    db_session.commit()
+
+    response = client.put(
+        f"/api/bom/{entry.id}", json={"quantity_required": 2}
+    )
+
+    assert response.status_code == 400, response.text
+    assert "Phone has serial numbers" in response.json()["detail"]
+    db_session.expire_all()
+    assert db_session.get(BillOfMaterial, entry.id).quantity_required == Decimal("1")
+
+
+def test_produce_refusal_names_the_serial_ingredient(client, db_session):
+    """Producing a legacy recipe with a serial ingredient names that
+    ingredient, not the finished product (#1843)."""
+    finished, phone = _serial_setup(db_session)
+    db_session.add_all([
+        BillOfMaterial(
+            company_id=finished.company_id,
+            product_id=finished.id,
+            component_product_id=phone.id,
+            quantity_required=Decimal("1"),
+        ),
+        Inventory(
+            company_id=finished.company_id, product_id=phone.id,
+            quantity=Decimal("2"),
+        ),
+    ])
+    db_session.commit()
+
+    response = client.post(
+        "/api/inventory/produce", json={"product_id": finished.id, "quantity": 1}
+    )
+
+    assert response.status_code == 400, response.text
+    assert response.json()["detail"] == (
+        "Phone has serial numbers, so it can't be used up in production "
+        "yet. Remove it from the recipe of Finished."
+    )
+    db_session.expire_all()
+    assert db_session.query(Inventory).one().quantity == Decimal("2")
+    assert db_session.query(ProductionTransaction).count() == 0

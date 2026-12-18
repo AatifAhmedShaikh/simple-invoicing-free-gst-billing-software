@@ -35,5 +35,5 @@ The run is refused, with no stock changed, if any component is short. The messag
 ## Limits
 
 - **Sub-assemblies are not broken down.** If a component is also made in-house, produce it first as its own run.
-- **Serial-tracked products cannot be produced yet**, whether as the finished product or a component.
+- **Serial-tracked products cannot be produced yet**, whether as the finished product or a component, so the app refuses to add one to a recipe.
 - **There is no undo.** To correct a mistaken run, [adjust the stock](./products#adjust-stock) of each product with a reason.

@@ -185,6 +185,20 @@ def whole_component_quantity_error(component: Product, quantity: Decimal) -> str
     return None
 
 
+def serial_component_error(product_name: str, component: Product) -> str | None:
+    """Why a serial-tracked product cannot be a recipe ingredient, or None.
+
+    Production consumes a component by quantity alone and records no
+    serials, so using one up would desync its stock from its serial list.
+    """
+    if component.track_serials:
+        return (
+            f"{component.name} has serial numbers, so it can't be used up "
+            f"in production yet. Remove it from the recipe of {product_name}."
+        )
+    return None
+
+
 def get_bom_requirements(
     db: Session,
     company_id: int,
@@ -333,12 +347,17 @@ def execute_production(
 
     if requirements:
         components = db.query(Product).filter(Product.id.in_(requirements)).all()
+        # A recipe saved before serial ingredients were refused at save
+        # time can still hold one; name every such ingredient so the user
+        # knows what to remove, instead of blaming the finished product.
+        serial_errors = [
+            error
+            for component in components
+            if (error := serial_component_error(product.name, component))
+        ]
+        if serial_errors:
+            return {"success": False, "message": " ".join(serial_errors)}
         for component in components:
-            if component.track_serials:
-                return {
-                    "success": False,
-                    "message": "Serial-tracked products can't be produced yet",
-                }
             error = whole_component_quantity_error(component, requirements[component.id])
             if error:
                 return {"success": False, "message": f"Production blocked: {error}"}
